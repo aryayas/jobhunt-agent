@@ -1,4 +1,10 @@
 # tools.py: the "hands" of the agent. The LLM reads each docstring to decide when to use a tool.
+import os
+from dotenv import load_dotenv
+from tavily import TavilyClient
+
+load_dotenv()
+_tavily = TavilyClient(api_key=os.getenv("TAVILY_API_KEY"))
 
 FAKE_JOBS = [
     {"title": "AI Engineer", "company": "FinStack", "city": "Bengaluru", "min_exp": 1},
@@ -57,3 +63,18 @@ def get_salary_range(title: str) -> str:
         The salary range in LPA, or a message saying no data is available.
     """
     return SALARIES.get(title, "Salary data not available.")
+
+def web_search(query: str) -> list:
+    """Search the live web for current information, such as real job openings.
+
+    Args:
+        query: A specific search query, e.g. "Agentic AI Engineer jobs India 0-2 years experience".
+
+    Returns:
+        Up to 5 results, each with title, url and a short snippet of the page text.
+    """
+    response = _tavily.search(query=query, max_results=5)
+    return [
+        {"title": r["title"], "url": r["url"], "snippet": r["content"][:300]}
+        for r in response["results"]
+    ]
