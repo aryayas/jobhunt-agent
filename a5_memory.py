@@ -12,6 +12,7 @@ from langgraph.types import interrupt, Command
 from langgraph.errors import GraphRecursionError
 
 import tracker                                            # long-term memory (jobhunt.db)
+from evals import code_checks                             # reuse the eval checks inside the agent
 from a2_langgraph_agent import graph as job_search_agent, text_of
 
 load_dotenv()
@@ -31,9 +32,10 @@ GOAL = ("Find one entry-level AI Engineer or QA Automation job in India "
 class JobHuntState(TypedDict, total=False):
     goal: str
     job: str
-    job_url: str       # used to track the job in the database
+    job_url: str
     resume_tips: str
     email: str
+    email_warning: str   # set if the draft still fails checks after 3 attempts
     approval: str
     next: str
 
@@ -95,12 +97,12 @@ def job_finder(state: JobHuntState):
                 {"messages": [HumanMessage(request)]}, config={"recursion_limit": 16})
         except GraphRecursionError:
             print("   ⏱️ Search took too many steps. Trying again...")
-            continue                                 # graceful: retry, don't crash
+            continue
 
         job = text_of(result["messages"][-1])
         info = extractor.invoke(f"Extract the job details from this text:\n\n{job}")
 
-        if info.url and info.url in seen:            # check in CODE, not just the prompt
+        if info.url and info.url in seen:
             print(f"   ♻️ Duplicate found ({info.company}). Searching again...")
             continue
 
@@ -112,7 +114,6 @@ def job_finder(state: JobHuntState):
         print("   ⚠️ Only duplicates found after 3 attempts. Using the last result.")
         return {"job": job, "job_url": info.url}
 
-    # Nothing usable after 3 attempts: stop clearly instead of looping forever
     raise RuntimeError("Job Finder couldn't find a job after 3 attempts. Please try again later.")
 
 
@@ -132,34 +133,60 @@ Use ONLY facts from the profile. Never invent experience or skills."""
     return {"resume_tips": text_of(llm.invoke(prompt))}
 
 
-def email_drafter(state: JobHuntState):
-    print("   ✉️ Email Drafter writing the application email...")
-    prompt = f"""Write a short job application email with a subject line.
+EMAIL_PROMPT = """Write a short job application email with a subject line.
 
 JOB:
-{state['job']}
+{job}
 
 CANDIDATE PROFILE (the ONLY source of facts about the candidate):
-{PROFILE}
+{profile}
 
 POINTS TO HIGHLIGHT:
-{state['resume_tips']}
+{tips}
 
 Rules:
-- Under 150 words for the body.
+- Body between 80 and 150 words.
 - Use ONLY facts from the profile. Never invent or assume anything
   (e.g. do NOT call the candidate a fresher or recent graduate).
 - Name Bank of America explicitly when mentioning work experience.
-- Write naturally. Do NOT paste a list of skills.
+- Mention skills only inside real examples of work. NEVER write a sentence that lists
+  skills (e.g. "my skills include..." or "my toolkit includes...").
+- Do not claim to match an experience range (e.g. "I fit your 0-2 years requirement").
 - End with a polite request for a short conversation. Sign off as Yash Arya."""
-    email = text_of(llm.invoke(prompt))
-    words = len(email.split())
-    if words > 180:
-        print(f"   ⚠️ Email is {words} words. Too long, consider re-running.")
-    return {"email": email}
+
+# Checks the drafter can fix (it can't change whether the JOB has a URL)
+FIXABLE = {"length >= 60 words", "length <= 180 words", "names Bank of America",
+           "no 'recent graduate/fresher'", "has a subject line", "signed 'Yash Arya'",
+           "no skill dump (code)"}
 
 
-# ---------- 4. HUMAN REVIEW + SAVE (updates the tracker) ----------
+def email_drafter(state: JobHuntState):
+    """Drafts, checks itself with the eval code checks, and rewrites up to 3 times."""
+    base = EMAIL_PROMPT.format(job=state["job"], profile=PROFILE, tips=state["resume_tips"])
+    feedback, email, failed = "", "", []
+
+    for attempt in range(1, 4):
+        print(f"   ✉️ Email Drafter: attempt {attempt}")
+        email = text_of(llm.invoke(base + feedback))
+        checks, dump_sentence = code_checks(state["job"], email)
+        failed = [name for name, ok in checks.items() if not ok and name in FIXABLE]
+
+        if not failed:
+            print(f"   ✅ Draft passed all checks on attempt {attempt}")
+            return {"email": email, "email_warning": ""}
+
+        print(f"   🔁 Failed: {', '.join(failed)}. Rewriting with feedback...")
+        feedback = ("\n\nYOUR PREVIOUS DRAFT FAILED THESE CHECKS. Write a new draft that fixes them:\n- "
+                    + "\n- ".join(failed))
+        if dump_sentence:
+            feedback += f'\n- Remove or rewrite this skill-list sentence: "{dump_sentence}"'
+
+    warning = f"Draft still fails after 3 attempts: {', '.join(failed)}"
+    print(f"   ⚠️ {warning}")
+    return {"email": email, "email_warning": warning}
+
+
+# ---------- 4. HUMAN REVIEW + SAVE ----------
 def human_review(state: JobHuntState):
     # Keep interrupt() FIRST: when the graph resumes, this node re-runs from the top.
     decision = interrupt({"email": state["email"]})
@@ -194,7 +221,7 @@ def save_draft(state: JobHuntState):
     return {}
 
 
-# ---------- 5. GRAPH (checkpointer saves to DISK) ----------
+# ---------- 5. GRAPH ----------
 builder = StateGraph(JobHuntState)
 for name, fn in [("supervisor", supervisor), ("job_finder", job_finder),
                  ("resume_tailor", resume_tailor), ("email_drafter", email_drafter),
@@ -224,7 +251,7 @@ checkpoint_conn = sqlite3.connect("checkpoints.db", check_same_thread=False)
 graph = builder.compile(checkpointer=SqliteSaver(checkpoint_conn))
 
 
-# ---------- 6. RUN: resume a paused review, or start a new run ----------
+# ---------- 6. RUN from the terminal ----------
 THREAD_FILE = ".last_thread"
 
 
@@ -274,6 +301,8 @@ if __name__ == "__main__":
             state = graph.get_state(config).values
             print("\n\n================ ✋ HUMAN REVIEW NEEDED ================")
             print("JOB:\n" + state.get("job", "")[:500])
+            if state.get("email_warning"):
+                print(f"\n⚠️ {state['email_warning']}")
             print("\n---------------- DRAFT EMAIL ----------------")
             print(state.get("email", ""))
 
@@ -287,4 +316,4 @@ if __name__ == "__main__":
         print("📋 See all tracked jobs with:  python tracker.py")
 
     except RuntimeError as e:
-        print(f"\n⚠️ {e}")              # a clear message instead of a long traceback
+        print(f"\n⚠️ {e}")

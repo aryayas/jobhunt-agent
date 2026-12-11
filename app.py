@@ -1,13 +1,28 @@
 # app.py: web UI for JobHunt Agent. Run with:  streamlit run app.py
+import os
 from datetime import datetime
 
 import streamlit as st
 from langgraph.types import Command
 
 import tracker
-from a5_memory import graph, GOAL      # reuse the full A5 system (agents + memory + review)
+from a5_memory import graph, GOAL      # the full system: agents + memory + review + self-checks
 
 st.set_page_config(page_title="JobHunt Agent", page_icon="🤖", layout="wide")
+
+# ---------------- PASSWORD GATE (only when APP_PASSWORD is set, i.e. online) ----------------
+APP_PASSWORD = os.getenv("APP_PASSWORD")
+if APP_PASSWORD and not st.session_state.get("authed"):
+    st.title("🤖 JobHunt Agent")
+    st.info("This live demo uses paid AI APIs, so running it needs a password. "
+            "Screenshots and full details are in the GitHub README.")
+    entered = st.text_input("🔒 Demo password", type="password")
+    if entered == APP_PASSWORD:
+        st.session_state.authed = True
+        st.rerun()
+    elif entered:
+        st.error("Wrong password.")
+    st.stop()
 
 
 def run_config() -> dict:
@@ -38,16 +53,17 @@ with st.sidebar:
 
 # ---------------- MAIN: run the agents ----------------
 st.title("🤖 JobHunt Agent")
-st.caption("Multi-agent job search with human approval · LangGraph · Gemini · Tavily")
+st.caption("Multi-agent job search with self-checking drafts and human approval · "
+           "LangGraph · Gemini · Tavily")
 
 goal = st.text_area("What kind of job are you looking for?", GOAL, height=80)
 
 if st.button("🔍 Find a job & draft an email", type="primary"):
-    st.session_state.thread_id = f"web-{datetime.now():%Y%m%d_%H%M%S}"   # a new run
+    st.session_state.thread_id = f"web-{datetime.now():%Y%m%d_%H%M%S}"
     with st.status("Agents at work... this takes about a minute", expanded=True) as status:
-        st.write("🧭 Supervisor → 🔍 Job Finder → 📝 Resume Tailor → ✉️ Email Drafter")
+        st.write("🧭 Supervisor → 🔍 Job Finder → 📝 Resume Tailor → ✉️ Email Drafter (self-checking)")
         try:
-            graph.invoke({"goal": goal}, run_config())        # stops at the human-review pause
+            graph.invoke({"goal": goal}, run_config())
             status.update(label="Draft ready for your review ✋", state="complete")
         except RuntimeError as e:
             status.update(label=f"⚠️ {e}", state="error")
@@ -58,11 +74,15 @@ if "thread_id" in st.session_state:
     snapshot = graph.get_state(run_config())
     values = snapshot.values
 
-    if "human_review" in snapshot.next:                       # the graph is paused, waiting for you
+    if "human_review" in snapshot.next:
         st.divider()
         st.subheader("✋ Your review")
-        left, right = st.columns(2)
+        if values.get("email_warning"):
+            st.warning(f"⚠️ {values['email_warning']}. Please check the draft carefully.")
+        else:
+            st.caption("✅ This draft passed all automated quality checks.")
 
+        left, right = st.columns(2)
         with left:
             st.markdown("#### 🔍 Job")
             st.markdown(values.get("job", ""))
@@ -82,7 +102,7 @@ if "thread_id" in st.session_state:
                     changed = edited.strip() != original.strip()
                     decision = ({"action": "edit", "text": edited} if changed
                                 else {"action": "approve"})
-                    graph.invoke(Command(resume=decision), run_config())   # RESUME the graph
+                    graph.invoke(Command(resume=decision), run_config())
                     st.rerun()
 
             if reject_col.button("❌ Reject"):
