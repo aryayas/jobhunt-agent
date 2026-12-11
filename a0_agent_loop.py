@@ -94,5 +94,4 @@ def run_agent(user_goal: str, max_steps: int = 10):
     print("\n⚠️ Stopped: reached max steps without a final answer.")
 
 if __name__ == "__main__":
-    run_agent("Find all AI jobs needing up to 2 years of experience. "
-              "Which one pays the most, and what does that company do?")
+    run_agent("Tell me about the company Google and its AI jobs.")
