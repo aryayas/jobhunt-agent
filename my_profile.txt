@@ -1,0 +1,16 @@
+Yash Arya - QA Engineer | AI Agent Developer | Banking & Capital Markets
+
+EXPERIENCE - Bank of America (Senior Tech Associate, Global Markets Operations, APAC), June 2022 - August 2024
+- Designed and maintained 50+ automated test scripts in Python and FitNesse for Equities, Equity Swaps and ETF trade workflows; reduced errors by 10%
+- Owned UAT of Fidessa (OMS/EMS) order workflows; wrote and executed 100+ test scenarios with 99.99% execution accuracy
+- Investigated trade exceptions using FIX protocol messages; cut investigation time from 3 days to under 1 day
+- Validated daily trading data across 8+ APAC markets with SQL and Python (Pandas, NumPy)
+- Built Tableau dashboards that saved trading desks 15+ hours of reporting a week
+- Received 3 High-Five Awards
+
+PROJECTS
+- JobHunt Agent: AI agent built from scratch in Python (ReAct loop, native tool calling, live web search with Tavily), rebuilt in LangGraph as a multi-agent system with a supervisor
+- E-Commerce Test Automation Framework: Selenium + PyTest (Page Object Model), 36 UI and REST API tests, GitHub Actions CI
+
+EDUCATION - B.Tech, Civil Engineering, IIT Roorkee (2018-2022)
+SKILLS - Python, SQL, Selenium, PyTest, Postman, LangGraph, Gemini API, Prompt Engineering, Tableau, JIRA, Agile
