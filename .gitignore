@@ -2,3 +2,5 @@
 .env
 .venv/
 outbox/
+*.db
+.last_thread
