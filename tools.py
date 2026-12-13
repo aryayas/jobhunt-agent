@@ -71,9 +71,16 @@ def web_search(query: str) -> list:
         query: A specific search query, e.g. "Agentic AI Engineer jobs India 0-2 years experience".
 
     Returns:
-        Up to 5 results, each with title, url and a short snippet of the page text.
+        Up to 5 results, each with title, url and a short snippet of the page text,
+        or a single {"error": ...} item if the search failed.
     """
-    response = _tavily.search(query=query, max_results=5)
+    try:
+        response = _tavily.search(query=query, max_results=5)
+    except Exception as e:
+        # Return the error to the agent instead of crashing the whole run, so it can
+        # fix its query (e.g. Tavily rejects a query that is ONLY "site:..." operators).
+        return [{"error": f"Search failed: {str(e).rstrip('.')}. Rewrite the query with real search words "
+                          "(job title, skills, location) and try again."}]
     return [
         {"title": r["title"], "url": r["url"], "snippet": r["content"][:300]}
         for r in response["results"]

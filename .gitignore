@@ -4,3 +4,5 @@
 outbox/
 *.db
 .last_thread
+.voice_thread
+*.log
